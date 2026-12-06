@@ -25,7 +25,7 @@ It also keeps the graph acyclic: Covey depends on this, plugin repositories depe
 |---|---|
 | `System` | what every plugin implements: name, actions, guard-rail subjects, prompt documentation |
 | `Descriptor` + `Register` | how a plugin announces itself; the registry both the control plane and the sandbox daemon read |
-| Optional interfaces | `Webhooker` (inbound events), `Prober` (connection test), `CredentialInspector`/`Rotator` (a credential's lifetime, and its successor), `WorkChecker`/`SignedWorkChecker` (`nur-wenn:` gating), `ScopedDocSystem` (narrow the doc to an agent's scopes) |
+| Optional interfaces | `Webhooker` (inbound events), `Prober` (connection test), `CredentialInspector`/`Rotator` (a credential's lifetime, and its successor), `Provisioner` (create and revoke an agent's own credential from an administrative one, see `Descriptor.ProvisionParams`), `WorkChecker`/`SignedWorkChecker` (`nur-wenn:` gating), `ScopedDocSystem` (narrow the doc to an agent's scopes) |
 | `Credential` | the brokered base URL and token — handed in per call, never stored by a plugin |
 | `Credential.Login` | the account the token acts as, set by the host when the system cannot be asked (a GitHub App's `name[bot]`) |
 | `Actor` / `ActorFrom(ctx)` | the agent an action runs for — for commit authors, signatures and routing markers when several agents share one identity |

@@ -80,3 +80,42 @@ func TestCredentialRejectedIsFoundAnywhereInTheChain(t *testing.T) {
 		t.Fatalf("Error() without cause = %q", got)
 	}
 }
+
+type provisioningSystem struct{ bareSystem }
+
+func (provisioningSystem) Provision(context.Context, Credential, ProvisionSpec) (Credential, CredentialInfo, error) {
+	return Credential{Token: "new"}, CredentialInfo{ID: "1"}, nil
+}
+func (provisioningSystem) Deprovision(context.Context, Credential, ProvisionSpec, string) error {
+	return nil
+}
+
+type declaredProvisioner struct {
+	provisioningSystem
+	caps map[string]bool
+}
+
+func (d declaredProvisioner) Supports(c string) bool { return d.caps[c] }
+
+func TestProvisionsFollowsTheMethodSetAndTheDeclaration(t *testing.T) {
+	if _, ok := Provisions(bareSystem{}); ok {
+		t.Fatal("a system without Provision must not provision")
+	}
+	if _, ok := Provisions(lifetimeSystem{}); ok {
+		t.Fatal("rotating is not provisioning")
+	}
+	p, ok := Provisions(provisioningSystem{})
+	if !ok {
+		t.Fatal("a compiled system with Provision provisions")
+	}
+	cred, info, err := p.Provision(context.Background(), Credential{}, ProvisionSpec{AgentSlug: "ada"})
+	if err != nil || cred.Token != "new" || info.ID != "1" {
+		t.Fatalf("Provision = %+v, %+v, %v", cred, info, err)
+	}
+	if _, ok := Provisions(declaredProvisioner{caps: map[string]bool{CapRotate: true}}); ok {
+		t.Fatal("provision was not declared — the method alone does not count")
+	}
+	if _, ok := Provisions(declaredProvisioner{caps: map[string]bool{CapProvision: true}}); !ok {
+		t.Fatal("provision was declared")
+	}
+}

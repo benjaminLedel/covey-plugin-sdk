@@ -410,6 +410,13 @@ type Descriptor struct {
 	// Empty = the plugin does not distinguish (manifest and MCP plugins), and
 	// the assistant leaves the scope out.
 	Scopes []string `json:"scopes,omitempty"`
+	// ProvisionParams are the names of the parameters a Provisioner needs
+	// besides the admin credential (e.g. "group": where the new token lives).
+	// The host reads each from the organization's secret
+	// <system>_provisioner_<name> and passes it in ProvisionSpec.Params; the UI
+	// lists them so that an administrator knows what to store. Empty for a
+	// plugin that does not provision, or needs nothing beyond the token.
+	ProvisionParams []string `json:"provision_params,omitempty"`
 }
 
 // Prober is an optional plugin interface: one cheap, read-only call that shows
@@ -478,6 +485,59 @@ type Rotator interface {
 	Revoke(ctx context.Context, cred Credential, id string) error
 }
 
+// ProvisionSpec describes the credential the host asks a Provisioner to
+// create: whom it is for and what it has to be able to do.
+type ProvisionSpec struct {
+	// Org is the name of the organization the agent belongs to, for naming
+	// and descriptions only — never an access decision.
+	Org string
+	// AgentSlug and AgentName identify the agent. A plugin names the new
+	// credential after the slug (e.g. "covey-<slug>"), so that whoever looks at
+	// the target system's token list can tell whose it is.
+	AgentSlug string
+	AgentName string
+	// Scopes are the agent's scopes for this system, as ACCESS.md grants them
+	// (the words from Descriptor.Scopes). The plugin derives the narrowest
+	// permission that covers them; a scope it does not know grants nothing.
+	Scopes []string
+	// Params are the provisioning parameters the plugin declared in
+	// Descriptor.ProvisionParams, keyed by that name without prefix ("group").
+	// The host fills them from the organization's secrets
+	// <system>_provisioner_<name>; a missing one is absent from the map.
+	Params map[string]string
+	// ExpiresAt is the lifetime the host asks for. The plugin may shorten it to
+	// what the target system allows and reports the real expiry in
+	// CredentialInfo. Zero: the plugin's own default.
+	ExpiresAt time.Time
+}
+
+// Provisioner is an optional plugin interface for target systems in which the
+// host can create an agent's own credential from an administrative one — and
+// take it away again. It is what makes "hire an agent" also mean "give it its
+// own account", without anybody creating a token by hand.
+//
+// admin is the organization's provisioning credential
+// (<system>_provisioner_token, the BaseURL from <system>_url). It never leaves
+// the control plane and is never handed to an agent.
+//
+// Provision returns the new credential and what is known about it; the host
+// stores it as the agent's own <system>_token and keeps CredentialInfo.ID to
+// revoke it later. Rotatable should be set when the credential can mint its
+// successor through Rotator, so the host's rotation keeps it alive.
+//
+// Deprovision revokes the credential with the given ID, using the admin
+// credential. spec carries the same Org, Agent and Params as at Provision
+// (Scopes and ExpiresAt may be empty), because where the credential lives —
+// the group of a group access token — is a parameter, not part of the ID. The
+// ID is the one the host holds now: after a rotation that is the successor's.
+// The host calls it only for credentials it created itself. A
+// credential that is already gone is not an error: Deprovision returns nil,
+// so that deleting an agent twice does not report a failure twice.
+type Provisioner interface {
+	Provision(ctx context.Context, admin Credential, spec ProvisionSpec) (Credential, CredentialInfo, error)
+	Deprovision(ctx context.Context, admin Credential, spec ProvisionSpec, id string) error
+}
+
 // CredentialRejectedError says that the target system refused the credential
 // itself — not the request, not the permission: the token is expired, revoked
 // or wrong. A plugin returns it (wrapping what the system said) so that the
@@ -525,6 +585,9 @@ const (
 	CapPoll    = "poll"
 	CapInspect = "inspect"
 	CapRotate  = "rotate"
+	// CapProvision: the plugin can create and revoke an agent's credential
+	// from an administrative one (Provisioner).
+	CapProvision = "provision"
 )
 
 // CapabilityReporter is implemented by plugins whose optional capabilities are
@@ -572,6 +635,16 @@ func Rotates(sys System) (Rotator, bool) {
 		return nil, false
 	}
 	return r, true
+}
+
+// Provisions returns the system's Provisioner if it really can provision. Use
+// this instead of a bare type assertion on Provisioner.
+func Provisions(sys System) (Provisioner, bool) {
+	p, ok := sys.(Provisioner)
+	if !ok || !supports(sys, CapProvision) {
+		return nil, false
+	}
+	return p, true
 }
 
 // WorkChecks returns the system's WorkChecker if it really can check for work up
